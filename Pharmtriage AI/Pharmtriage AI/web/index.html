@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PharmTriage AI — ระบบคัดกรองอาการเจ็บป่วยเล็กน้อยในร้านยา</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">Rx</div>
+        <div>
+          <div class="brand-title">PharmTriage AI <span class="badge-version">Community Pharmacy Triage</span></div>
+          <div class="brand-sub">ระบบผู้ช่วยเภสัชกรคัดกรองอาการเจ็บป่วยเล็กน้อย (16 กลุ่มอาการ) • Strict RAG จากโฟลเดอร์ <code>SKILL/</code></div>
+        </div>
+      </div>
+
+      <div class="guardrails-bar">
+        <span class="pill pill-safe" id="pillTemp">Temp: 0.15 (Locked 0.1–0.2)</span>
+        <span class="pill pill-rag" id="pillRag">RAG: กำลังโหลด SKILL...</span>
+        <span class="pill pill-hitl">Human-in-the-Loop</span>
+        <button class="btn btn-secondary" id="btnSettings" type="button">⚙️ ตั้งค่า AI</button>
+        <button class="btn btn-primary" id="btnNewCase" type="button">➕ เริ่มเคสใหม่</button>
+      </div>
+    </header>
+
+    <!-- 4-Step Workflow Stepper -->
+    <section class="workflow-bar" aria-label="Agentic Workflow Progress">
+      <div class="wf-step active" data-step="STEP_1" id="wfStep1">
+        <span class="wf-num">1</span>
+        <div>
+          <div class="wf-name">ซักประวัติ SCHOLAR-MAC</div>
+          <div class="wf-pattern">Prompt Chaining</div>
+        </div>
+      </div>
+      <div class="wf-arrow">→</div>
+      <div class="wf-step" data-step="STEP_2" id="wfStep2">
+        <span class="wf-num">2</span>
+        <div>
+          <div class="wf-name">คัดกรอง Red Flag</div>
+          <div class="wf-pattern">Routing (Decision Gate)</div>
+        </div>
+      </div>
+      <div class="wf-branches">
+        <div class="wf-branch wf-branch-a" id="wfRouteA">
+          <span class="branch-tag">Route A</span> พบ Red Flag ≥ 1 → <strong>ส่งต่อแพทย์ทันที (End A)</strong>
+        </div>
+        <div class="wf-branch wf-branch-b" id="wfRouteB">
+          <span class="branch-tag">Route B</span> ไม่พบ Red Flag → ไปต่อ Step 3
+        </div>
+      </div>
+      <div class="wf-arrow">→</div>
+      <div class="wf-step" data-step="STEP_3" id="wfStep3">
+        <span class="wf-num">3</span>
+        <div>
+          <div class="wf-name">แพ้ยา & ข้อห้ามใช้</div>
+          <div class="wf-pattern">Prompt Chaining</div>
+        </div>
+      </div>
+      <div class="wf-arrow">→</div>
+      <div class="wf-step" data-step="END_B_HANDOFF" id="wfStep4">
+        <span class="wf-num">4</span>
+        <div>
+          <div class="wf-name">เลือกยา & ใบสรุปเภสัชกร</div>
+          <div class="wf-pattern">RAG + Human-in-the-Loop</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Split Workspace -->
+    <main class="workspace">
+      <!-- Left: Chat Panel -->
+      <section class="chat-panel">
+        <div class="chat-header">
+          <div>
+            <strong>ห้องสนทนาคัดกรองอาการผู้ป่วย</strong>
+            <span class="case-id-label" id="caseIdLabel">Case: -</span>
+          </div>
+          <div class="mode-badge" id="modeBadge">โหมด: Local SKILL RAG Engine</div>
+        </div>
+
+        <div class="quick-scenarios" id="quickScenarios">
+          <span class="quick-label">ทดลองเคสตัวอย่าง:</span>
+          <button class="chip-btn" type="button" data-sample="ปวดหัวข้างเดียว คลื่นไส้ มา 2 วันแล้ว">1. ปวดหัวข้างเดียว (Safe Route B)</button>
+          <button class="chip-btn chip-danger" type="button" data-sample="ปวดหัวรุนแรงเฉียบพลันที่สุดในชีวิต แขนขาอ่อนแรง พูดไม่ชัด">2. ปวดหัว + อ่อนแรง (Red Flag Route A)</button>
+          <button class="chip-btn chip-warn" type="button" data-sample="ไอมีเสมหะมาก มา 3 วันแล้ว">3. ไอมีเสมหะ (เช็กข้อห้ามใช้ยา)</button>
+        </div>
+
+        <div class="chat-messages" id="chatMessages"></div>
+
+        <form class="chat-input-area" id="chatForm">
+          <textarea
+            id="chatInput"
+            rows="2"
+            placeholder="พิมพ์อาการหรือตอบคำถามของเภสัชกรผู้ช่วยที่นี่ (กด Enter เพื่อส่ง, Shift+Enter ขึ้นบรรทัดใหม่)..."
+            required
+          ></textarea>
+          <button class="btn btn-primary send-btn" id="btnSend" type="submit">ส่งข้อความ</button>
+        </form>
+      </section>
+
+      <!-- Right: Clinical Inspector & Pharmacist Handoff -->
+      <aside class="inspector-panel">
+        <div class="tabs">
+          <button class="tab-btn active" data-tab="profile" type="button">📋 ข้อมูลเคส & ใบสรุป</button>
+          <button class="tab-btn" data-tab="rag" type="button">📚 หลักฐาน RAG (SKILL)</button>
+          <button class="tab-btn" data-tab="diagram" type="button">🔀 แผนผัง Workflow</button>
+        </div>
+
+        <div class="tab-content active" id="tab-profile">
+          <div id="profileView"></div>
+        </div>
+
+        <div class="tab-content" id="tab-rag">
+          <div id="ragView"></div>
+        </div>
+
+        <div class="tab-content" id="tab-diagram">
+          <div id="diagramView"></div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-header">
+        <h2 id="settingsTitle">⚙️ ตั้งค่า AI Engine & Safety Guardrails</h2>
+        <button class="btn-icon" id="btnCloseSettings" type="button" aria-label="ปิด">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="aiMode">โหมดการทำงานของ AI Agent</label>
+          <select id="aiMode">
+            <option value="local">Local SKILL RAG Engine (ทำงานทันที ไม่ต้องใช้ API Key)</option>
+            <option value="gemini">Google Gemini API (เชื่อมต่อ LLM จริง + Strict RAG)</option>
+            <option value="openai">OpenAI-compatible API (เชื่อมต่อ LLM จริง + Strict RAG)</option>
+          </select>
+        </div>
+
+        <div id="apiFields" class="hidden">
+          <div class="form-group">
+            <label for="apiKey">API Key (เก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น)</label>
+            <input type="password" id="apiKey" placeholder="กรอก Gemini หรือ OpenAI API Key..." autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="modelName">ชื่อ Model</label>
+            <input type="text" id="modelName" placeholder="gemini-2.5-flash หรือ gpt-4o-mini" />
+          </div>
+          <div class="form-group hidden" id="endpointGroup">
+            <label for="openaiEndpoint">OpenAI Endpoint URL</label>
+            <input type="text" id="openaiEndpoint" value="https://api.openai.com/v1/chat/completions" />
+          </div>
+        </div>
+
+        <div class="guardrail-box">
+          <div class="guardrail-title">🛡️ จุดควบคุมความปลอดภัย (Safety Guardrails)</div>
+          <div class="form-group">
+            <label for="tempSlider">
+              Model Temperature (ล็อกค่าไว้ที่ 0.10 – 0.20 เท่านั้น): <strong id="tempValueLabel">0.15</strong>
+            </label>
+            <input type="range" id="tempSlider" min="0.10" max="0.20" step="0.01" value="0.15" />
+          </div>
+          <ul class="guardrail-list">
+            <li>✅ บังคับ RAG อ้างอิงเฉพาะไฟล์คู่มือในโฟลเดอร์ <code>SKILL/</code></li>
+            <li>✅ ห้าม AI แต่งชื่อยาหรือขนาดยาเองนอกเหนือจากเอกสารอ้างอิง</li>
+            <li>✅ บังคับ Human-in-the-Loop ต้องผ่านการตรวจสอบของเภสัชกรก่อนจ่ายยา</li>
+          </ul>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" id="btnCancelSettings" type="button">ยกเลิก</button>
+        <button class="btn btn-primary" id="btnSaveSettings" type="button">บันทึกการตั้งค่า</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
