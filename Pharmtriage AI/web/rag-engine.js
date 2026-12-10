@@ -69,7 +69,9 @@ export class SkillRagEngine {
    * Match symptom groups from patient text using keyword scoring.
    */
   matchSymptomGroups(text) {
-    const normalized = (text || '').toLowerCase();
+    const normalized = (text || '')
+      .toLowerCase()
+      .replace(/แผลในกระเพาะ(?:อาหาร)?/g, '');
     const groups = this.knowledgeBase?.symptom_groups || [];
     const scored = [];
 

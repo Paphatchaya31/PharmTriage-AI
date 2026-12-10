@@ -136,13 +136,13 @@ export class PharmTriageWorkflow {
   // DETERMINISTIC CLINICAL WORKFLOW ENGINE (Strict SKILL RAG + Rule Guardrails)
   // =========================================================================
   _processDeterministic(text) {
-    // Update symptom group matches whenever new user text arrives
-    const matches = this.rag.matchSymptomGroups(this.state.allUserText);
-    if (matches.length > 0) {
-      this.state.step1.matched_groups = matches.slice(0, 2).map(m => m.group.id);
-    }
-
+    // Only match primary symptom groups during STEP_1 (never re-match on Step 3 conditions/allergies)
     if (this.state.currentStep === 'STEP_1') {
+      const symptomSource = `${this.state.step1.S} ${this.state.step1.L} ${this.state.step1.C} ${text}`;
+      const matches = this.rag.matchSymptomGroups(symptomSource);
+      if (matches.length > 0) {
+        this.state.step1.matched_groups = matches.slice(0, 2).map(m => m.group.id);
+      }
       return this._runStep1Deterministic(text);
     }
     if (this.state.currentStep === 'STEP_2') {
@@ -210,17 +210,24 @@ export class PharmTriageWorkflow {
     }
 
     // 7. Remitting / tried meds (R)
-    if (!s1.R && /(?:กินยา|ทานยา|ลองใช้|พารา|paracetamol|ibuprofen|ยาลด|ยาอม|พัก|นอน|ประคบ|ดีขึ้น|ไม่ดีขึ้น|ยังไม่(?:ได้)?กิน|ยังไม่(?:ได้)?ทาน|ยังไม่(?:ได้)?ลอง)/i.test(t)) {
+    const rMatch = t.match(/((?:ยังไม่ได้|ไม่ได้|ได้ลอง|ลอง|ทาน|กิน)[^,.;\n]*(?:ยา|พารา|paracetamol|ibuprofen|ยาอม|พัก|นอน|ประคบ|ดีขึ้น)[^,.;\n]*)/i);
+    if (!s1.R && rMatch) {
+      s1.R = rMatch[1].trim();
+    } else if (!s1.R && /(?:กินยา|ทานยา|ลองใช้|พารา|paracetamol|ibuprofen|ยาลด|ยาอม|พัก|นอน|ประคบ|ดีขึ้น|ไม่ดีขึ้น|ยังไม่(?:ได้)?กิน|ยังไม่(?:ได้)?ทาน|ยังไม่(?:ได้)?ลอง)/i.test(t)) {
       s1.R = t;
     }
 
     // 8. History (H)
-    if (!s1.H && /(?:เคยเป็น|ไม่เคยเป็น|เพิ่งเป็นครั้งแรก|เป็นประจำ|เป็นบ่อย|เป็นมาก่อน)/i.test(t)) {
-      s1.H = t;
+    const hMatch = t.match(/((?:เคยเป็น|ไม่เคยเป็น|เพิ่งเคยเป็นครั้งแรก|เพิ่งเป็นครั้งแรก|เป็นประจำ|เป็นบ่อย|เป็นมาก่อน)[^,.;\n]*)/i);
+    if (!s1.H && hMatch) {
+      s1.H = hMatch[1].trim();
     }
 
     // 9. Aggravating (A)
-    if (!s1.A && /(?:แสง|เสียง|ขยับ|เดิน|กินอาหาร|เผ็ด|มัน|นอน|เครียด|อดนอน|อากาศ|ฝุ่น|แย่ลง|กระตุ้น)/i.test(t)) {
+    const aMatch = t.match(/((?:แสง|เสียง|ขยับ|เดิน|กินอาหาร|เผ็ด|มัน|นอน|เครียด|อดนอน|อากาศ|ฝุ่น)[^,.;\n]*(?:แย่ลง|กระตุ้น|กำเริบ|ปวดขึ้น)?[^,.;\n]*)/i);
+    if (!s1.A && aMatch) {
+      s1.A = aMatch[1].trim();
+    } else if (!s1.A && /(?:แสง|เสียง|ขยับ|เดิน|กินอาหาร|เผ็ด|มัน|นอน|เครียด|อดนอน|อากาศ|ฝุ่น|แย่ลง|กระตุ้น)/i.test(t)) {
       s1.A = t;
     }
 
@@ -228,14 +235,23 @@ export class PharmTriageWorkflow {
     if (!s1.S) {
       s1.S = t;
     } else if (asked.length > 0) {
-      for (const field of asked) {
+      const clauses = t.split(/\s*(?:,|และ|แต่|\n)\s*/).map(c => c.trim()).filter(Boolean);
+      for (let i = 0; i < asked.length; i++) {
+        const field = asked[i];
         if (!s1[field]) {
           if (['age', 'weight', 'pregnancy_breastfeeding'].includes(field)) {
             if (field === 'pregnancy_breastfeeding' && /ไม่/i.test(t)) {
               s1.pregnancy_breastfeeding = 'ไม่ได้ตั้งครรภ์ / ไม่ได้ให้นมบุตร';
             }
+          } else if (asked.includes('H') && field === 'H' && /ไม่มี|ไม่เคย/i.test(t)) {
+            s1.H = 'ไม่เคยเป็นมาก่อน';
+          } else if (asked.includes('A') && field === 'A' && /ไม่มีตัวกระตุ้น|ไม่มีปัจจัย|ไม่มี/i.test(t)) {
+            s1.A = 'ไม่มีปัจจัยกระตุ้นชัดเจน';
+          } else if (asked.includes('R') && field === 'R' && /ยังไม่ได้|ไม่ได้ทาน|ไม่ได้กิน|ไม่มี/i.test(t)) {
+            s1.R = 'ยังไม่ได้ลองใช้ยาหรือวิธีบรรเทา';
           } else {
-            s1[field] = NEGATIVE_REPLY_RE.test(t) ? 'ไม่มี / ไม่พบ' : t;
+            const candidate = clauses[i] || (NEGATIVE_REPLY_RE.test(t) ? 'ไม่มี / ไม่พบ' : t);
+            s1[field] = candidate;
           }
         }
       }
@@ -423,13 +439,22 @@ export class PharmTriageWorkflow {
     const asked = s3.lastAskedStep3Fields || [];
 
     if (asked.includes('A_allergies') && asked.includes('C_conditions') && !s3.M_medications) {
-      // Parse user response covering allergies + conditions
+      // Split combined allergy & condition reply cleanly into separate fields
+      const noAllergyMatch = text.match(/(ไม่มี(?:ประวัติ)?แพ้(?:ยา|อาหาร)?|ไม่แพ้(?:ยา|อาหาร)?)/i);
+      const allergyDetailMatch = text.match(/(?:แพ้(?:ยา|อาหาร)?)\s*([^,.\n]+?)(?:\s+(?:แต่|และ|ส่วน|โรคประจำตัว)|$)/i);
+      const conditionMatch = text.match(/(?:โรคประจำตัว(?:เป็น|คือ)?|เป็นโรค|มีโรค)\s*([^,.\n]+)/i);
+      const noConditionMatch = text.match(/(ไม่มีโรคประจำตัว|ไม่เป็นโรค)/i);
+
       if (NEGATIVE_REPLY_RE.test(text) || /ไม่แพ้.*ไม่มีโรค|ไม่มีทั้ง/i.test(text)) {
         s3.A_allergies = 'ไม่มีประวัติแพ้ยา/แพ้อาหาร';
         s3.C_conditions = 'ไม่มีโรคประจำตัว';
       } else {
-        s3.A_allergies = text;
-        s3.C_conditions = text;
+        s3.A_allergies = noAllergyMatch
+          ? 'ไม่มีประวัติแพ้ยา/แพ้อาหาร'
+          : (allergyDetailMatch ? `แพ้${allergyDetailMatch[1].trim()}` : text);
+        s3.C_conditions = noConditionMatch
+          ? 'ไม่มีโรคประจำตัว'
+          : (conditionMatch ? conditionMatch[1].trim() : text);
       }
       s3.lastAskedStep3Fields = ['M_medications'];
       return `รับทราบครับ ขอสอบถามข้อสุดท้ายใน **Step 3** นะครับ:\n\n1. ตอนนี้มียาประจำตัว ยาที่ซื้อทานเอง วิตามิน อาหารเสริม หรือสมุนไพรที่ทานอยู่เป็นประจำไหมครับ (เพื่อตรวจสอบปฏิกิริยาระหว่างยาและป้องกันการจ่ายยาซ้ำซ้อน)`;
@@ -543,6 +568,9 @@ export class PharmTriageWorkflow {
     }
     if (/แก้วหูทะลุ|น้ำไหลจากหู|หนองไหล/.test(combined)) {
       addConstraint('tympanic_perforation', 'ยาหยอดหูทุกชนิด', 'ห้ามหยอดยาใดๆ เข้าหูหากสงสัยเยื่อแก้วหูทะลุหรือมีน้ำ/หนองไหล');
+    }
+    if ((s1.matched_groups || []).includes('group_01_headache') && !/วินิจฉัย.*ไมเกรน|เป็นไมเกรนอยู่แล้ว|เคยเป็นไมเกรน/.test(`${s1.H} ${s1.S} ${s3.C_conditions}`)) {
+      addConstraint('undiagnosed_migraine', 'ยาแก้ปวดไมเกรน', 'ใช้เฉพาะรายที่เคยได้รับการวินิจฉัยว่าเป็นไมเกรนแล้วตามแนวทาง SKILL');
     }
 
     s3.contraindication_tags = [...tags];

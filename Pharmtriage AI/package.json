@@ -1,0 +1,20 @@
+{
+  "name": "pharmtriage-ai",
+  "version": "1.0.0",
+  "description": "PharmTriage AI - Community pharmacy clinical triage chatbot grounded in SKILL/ and .agents/ with strict 4-step Agentic Workflow and safety guardrails.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "pharmacy",
+    "triage",
+    "rag",
+    "clinical-decision-support",
+    "thai"
+  ],
+  "license": "ISC"
+}

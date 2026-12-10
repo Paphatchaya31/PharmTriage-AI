@@ -19,30 +19,26 @@ $MimeTypes = @{
     '.ico'  = 'image/x-icon'
 }
 
-function Get-SkillPayload {
+function Get-SkillPayloadJson {
     if (-not (Test-Path $SkillDir)) {
         throw "SKILL directory not found at $SkillDir"
     }
     $kbPath = Join-Path $SkillDir 'knowledge_base.json'
-    $kbRaw = Get-Content -Path $kbPath -Raw -Encoding UTF8
-    $kbObj = $kbRaw | ConvertFrom-Json
+    $kbRaw = [System.IO.File]::ReadAllText($kbPath, [System.Text.Encoding]::UTF8).Trim()
 
     $docs = @()
     Get-ChildItem -Path $SkillDir -Filter '*.md' | Sort-Object Name | ForEach-Object {
-        $content = Get-Content -Path $_.FullName -Raw -Encoding UTF8
-        $docs += @{
-            filename = $_.Name
-            path     = "SKILL/$($_.Name)"
+        $content = [string]([System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8))
+        $docs += [PSCustomObject]@{
+            filename = [string]$_.Name
+            path     = [string]"SKILL/$($_.Name)"
             content  = $content
         }
     }
 
-    return @{
-        skill_dir      = 'SKILL'
-        loaded_at      = (Get-Date).ToString('o')
-        knowledge_base = $kbObj
-        markdown_docs  = $docs
-    }
+    $docsJson = ConvertTo-Json -InputObject @($docs) -Depth 4
+    $loadedAt = (Get-Date).ToString('o')
+    return "{`"skill_dir`":`"SKILL`",`"loaded_at`":`"$loadedAt`",`"knowledge_base`":$kbRaw,`"markdown_docs`":$docsJson}"
 }
 
 function Write-HttpResponse {
@@ -53,17 +49,22 @@ function Write-HttpResponse {
         [string]$ContentType,
         [byte[]]$BodyBytes
     )
-    $header = "HTTP/1.1 $StatusCode $StatusText`r`n" +
-              "Content-Type: $ContentType`r`n" +
-              "Content-Length: $($BodyBytes.Length)`r`n" +
-              "Cache-Control: no-store`r`n" +
-              "Connection: close`r`n`r`n"
-    $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
-    $Stream.Write($headerBytes, 0, $headerBytes.Length)
-    if ($BodyBytes.Length -gt 0) {
-        $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+    try {
+        $header = "HTTP/1.1 $StatusCode $StatusText`r`n" +
+                  "Content-Type: $ContentType`r`n" +
+                  "Content-Length: $($BodyBytes.Length)`r`n" +
+                  "Cache-Control: no-store`r`n" +
+                  "Connection: close`r`n`r`n"
+        $headerBytes = [System.Text.Encoding]::ASCII.GetBytes($header)
+        $Stream.Write($headerBytes, 0, $headerBytes.Length)
+        if ($BodyBytes.Length -gt 0) {
+            $Stream.Write($BodyBytes, 0, $BodyBytes.Length)
+        }
+        $Stream.Flush()
     }
-    $Stream.Flush()
+    catch {
+        # Client closed connection early; keep server alive
+    }
 }
 
 $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
@@ -112,8 +113,7 @@ try {
                     Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'application/json; charset=utf-8' -BodyBytes $bytes
                 }
                 elseif ($rawPath -eq '/api/skill') {
-                    $payload = Get-SkillPayload
-                    $json = $payload | ConvertTo-Json -Depth 12
+                    $json = Get-SkillPayloadJson
                     $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
                     Write-HttpResponse -Stream $stream -StatusCode 200 -StatusText 'OK' -ContentType 'application/json; charset=utf-8' -BodyBytes $bytes
                 }
@@ -147,6 +147,9 @@ try {
                 $bytes = [System.Text.Encoding]::UTF8.GetBytes($errJson)
                 Write-HttpResponse -Stream $stream -StatusCode 500 -StatusText 'Internal Server Error' -ContentType 'application/json; charset=utf-8' -BodyBytes $bytes
             }
+        }
+        catch {
+            # Ignore client socket read/disconnect errors so server stays running
         }
         finally {
             $client.Close()
